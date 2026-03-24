@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>balanced profession match</title>
+    <style>
+        :root {
+            --bg: #FF9800;
+            --arena: #81D4FA;
+            --energy: #2196F3;
+            --grass: #4CAF50;
+        }
+
+        * {
+            box-sizing: border-box;
+            touch-action: none;
+            user-select: none;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            text-transform: lowercase;
+        }
+
+        body {
+            margin: 0;
+            background-color: var(--bg);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        header {
+            background: white;
+            padding: 12px 20px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            z-index: 10;
+        }
+
+        #energy-label { font-weight: bold; color: #555; }
+
+        #energy-container {
+            flex-grow: 1;
+            height: 20px;
+            background: #eee;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        #energy-bar {
+            height: 100%;
+            width: 100%;
+            background: var(--energy);
+            transition: width 0.1s linear;
+        }
+
+        #arena {
+            position: relative;
+            flex-grow: 1;
+            margin: 15px;
+            background: linear-gradient(to bottom, var(--arena) 0%, var(--arena) 88%, var(--grass) 88%, var(--grass) 100%);
+            border-radius: 25px;
+            overflow: hidden;
+            box-shadow: inset 0 0 15px rgba(0,0,0,0.05);
+        }
+
+        .game-item {
+            position: absolute;
+            cursor: grab;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .emoji {
+            font-size: 100px;
+            z-index: 5;
+            width: 110px;
+            height: 110px;
+        }
+
+        .tag {
+            background: white;
+            padding: 8px 18px;
+            border-radius: 20px;
+            font-size: 18px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            z-index: 2;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        .tag.matched {
+            background: #d4edda;
+            color: #155724;
+            border: 2px solid #28a745;
+        }
+
+        #overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            z-index: 100;
+        }
+
+        button {
+            margin-top: 20px;
+            padding: 12px 30px;
+            font-size: 1.2rem;
+            border: none;
+            border-radius: 50px;
+            background: var(--bg);
+            color: white;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div id="energy-label">energy</div>
+    <div id="energy-container"><div id="energy-bar"></div></div>
+</header>
+
+<div id="arena"></div>
+
+<div id="overlay">
+    <h1 id="message"></h1>
+    <button onclick="location.reload()">play again</button>
+</div>
+
+<script>
+    const arena = document.getElementById('arena');
+    const energyBar = document.getElementById('energy-bar');
+    const overlay = document.getElementById('overlay');
+    const message = document.getElementById('message');
+
+    const professions = [
+        { id: 'teacher', icon: '🧑‍🏫' }, { id: 'doctor', icon: '🧑‍⚕️' },
+        { id: 'lawyer', icon: '🧑‍⚖️' }, { id: 'engineer', icon: '👷' },
+        { id: 'chef', icon: '🧑‍🍳' }, { id: 'pilot', icon: '👨‍✈️' },
+        { id: 'police officer', icon: '👮' }, { id: 'farmer', icon: '👩‍🌾' },
+        { id: 'fire fighter', icon: '👩‍🚒' }, { id: 'astronaut', icon: '👨‍🚀' },
+        { id: 'detective', icon: '🕵️' }, { id: 'artist', icon: '🧑‍🎨' },
+        { id: 'singer', icon: '🧑‍🎤' }, { id: 'dancer', icon: '💃🏻' }
+    ];
+
+    let energy = 100;
+    let matchedCount = 0;
+    let gameActive = false;
+    let items = [];
+    let audioCtx;
+
+    // --- Audio System ---
+    function initAudio() {
+        if (audioCtx) return;
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        startMelody();
+    }
+
+    function playSound(freq, type, duration, vol = 0.1) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function startMelody() {
+        const notes = [261.63, 329.63, 392.00, 440.00]; // C4, E4, G4, A4
+        let i = 0;
+        setInterval(() => {
+            if (gameActive) playSound(notes[i++ % notes.length], 'sine', 0.8, 0.05);
+        }, 600);
+    }
+
+    // --- Physics & Game Loop ---
+    function createItem(content, type, id) {
+        const el = document.createElement('div');
+        el.className = `game-item ${type}`;
+        el.textContent = content;
+        arena.appendChild(el);
+
+        const data = {
+            el, type, id,
+            x: Math.random() * (arena.clientWidth - 120),
+            y: Math.random() * (arena.clientHeight - 120),
+            vx: (Math.random() - 0.5) * 2,
+            vy: (Math.random() - 0.5) * 2,
+            isDragging: false,
+            matched: false
+        };
+
+        if (type === 'emoji') {
+            el.addEventListener('pointerdown', (e) => {
+                if (!gameActive && energy > 0) { gameActive = true; initAudio(); }
+                data.isDragging = true;
+                el.setPointerCapture(e.pointerId);
+            });
+        }
+        return data;
+    }
+
+    function checkCollision(emoji) {
+        const tag = items.find(i => i.type === 'tag' && i.id === emoji.id);
+        const eRect = emoji.el.getBoundingClientRect();
+        const tRect = tag.el.getBoundingClientRect();
+
+        const centerDistance = Math.hypot(
+            (eRect.left + eRect.width/2) - (tRect.left + tRect.width/2),
+            (eRect.top + eRect.height/2) - (tRect.top + tRect.height/2)
+        );
+
+        if (centerDistance < 70) {
+            emoji.matched = true;
+            emoji.el.style.display = 'none';
+            tag.el.classList.add('matched');
+            tag.el.textContent += ' ✅';
+            energy = Math.min(100, energy + 15);
+            matchedCount++;
+            playSound(880, 'sine', 0.3, 0.2);
+            if (matchedCount === professions.length) endGame('well done! you win!');
+        } else {
+            playSound(100, 'sawtooth', 0.2, 0.1);
+        }
+    }
+
+    window.addEventListener('pointermove', (e) => {
+        const active = items.find(i => i.isDragging);
+        if (active) {
+            const rect = arena.getBoundingClientRect();
+            active.x = e.clientX - rect.left - (active.el.offsetWidth / 2);
+            active.y = e.clientY - rect.top - (active.el.offsetHeight / 2);
+        }
+    });
+
+    window.addEventListener('pointerup', () => {
+        const active = items.find(i => i.isDragging);
+        if (active) {
+            active.isDragging = false;
+            checkCollision(active);
+        }
+    });
+
+    function update() {
+        if (gameActive) {
+            energy -= 0.04; 
+            energyBar.style.width = `${energy}%`;
+            if (energy <= 0) endGame('out of energy!');
+        }
+
+        items.forEach(item => {
+            if (!item.isDragging && !item.matched) {
+                item.x += item.vx;
+                item.y += item.vy;
+
+                if (item.x < 0 || item.x > arena.clientWidth - item.el.offsetWidth) item.vx *= -1;
+                if (item.y < 0 || item.y > arena.clientHeight - item.el.offsetHeight) item.vy *= -1;
+            }
+            item.el.style.transform = `translate(${item.x}px, ${item.y}px)`;
+        });
+
+        requestAnimationFrame(update);
+    }
+
+    function endGame(txt) {
+        gameActive = false;
+        message.textContent = txt;
+        overlay.style.display = 'flex';
+    }
+
+    // Init
+    professions.forEach(p => {
+        items.push(createItem(p.icon, 'emoji', p.id));
+        items.push(createItem(p.id, 'tag', p.id));
+    });
+    requestAnimationFrame(update);
+</script>
+</body>
+</html>
